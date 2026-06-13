@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "app_main.cpp"
     INCLUDE_DIRS "."
-    REQUIRES board nvs_flash driver esp_psram
+    REQUIRES board display nvs_flash driver esp_psram
 )

@@ -30,7 +30,19 @@ main/
   idf_component.yml      managed deps (idf >=6.0, lvgl ~9.3)
 components/board/
   pin_config.h           verbatim board pin map
+components/display/
+  display.c / display.h  SH8601 AMOLED bring-up over QSPI + test pattern
+  idf_component.yml      managed dep (espressif/esp_lcd_sh8601 ^2.0.0)
 ```
+
+## Display
+
+The 1.2" SH8601 AMOLED is driven via Espressif's `esp_lcd_sh8601` managed
+component over QSPI (SPI2, 40 MHz, RGB565) — not the 5.4-era LilyGO C++ driver.
+`display_init()` powers the panel rail (VCI_EN / GPIO3 high), installs the
+panel, turns it on, and sets brightness; `display_draw_test_pattern()` paints
+four colour bars as an "is it alive?" check. LVGL is pulled but not yet wired to
+the panel (next step).
 
 ## Build & flash
 

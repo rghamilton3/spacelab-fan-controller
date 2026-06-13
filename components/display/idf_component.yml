@@ -1,0 +1,3 @@
+## Managed dependency for the SH8601 AMOLED panel driver.
+dependencies:
+  espressif/esp_lcd_sh8601: "^2.0.0"

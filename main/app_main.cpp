@@ -17,6 +17,7 @@
 #include "nvs_flash.h"
 
 #include "pin_config.h"
+#include "display.h"
 
 namespace {
 constexpr char kTag[] = "fan-ctrl";
@@ -49,8 +50,12 @@ extern "C" void app_main(void) {
 
     log_board_info();
 
+    // Bring up the SH8601 AMOLED and confirm the panel with a test pattern.
+    ESP_ERROR_CHECK(display_init());
+    display_draw_test_pattern();
+
+    // TODO: attach LVGL to the panel (flush cb + tick) for the UI.
     // TODO: bring up the rotary encoder (PCNT on KNOB_DATA_A/B + button on KNOB_KEY).
-    // TODO: bring up the SH8601 AMOLED over QSPI and attach LVGL.
     // TODO: drive the fan(s) — e.g. LEDC PWM channel(s) for speed control.
 
     ESP_LOGI(kTag, "SpaceLab fan controller booted.");
