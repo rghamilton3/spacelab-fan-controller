@@ -16,11 +16,33 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 
+#include "lvgl.h"
+
 #include "pin_config.h"
 #include "display.h"
+#include "lvgl_port.h"
 
 namespace {
 constexpr char kTag[] = "fan-ctrl";
+
+// Centred "Hello, LVGL!" label — the first proof the LVGL pipeline is live.
+// Must run under the LVGL lock since it touches the library off the LVGL task.
+void show_hello_world() {
+    if (!lvgl_port_lock(0)) {
+        ESP_LOGE(kTag, "could not take LVGL lock");
+        return;
+    }
+    lv_obj_t *scr = lv_screen_active();
+    lv_obj_set_style_bg_color(scr, lv_color_black(), LV_PART_MAIN);
+
+    lv_obj_t *label = lv_label_create(scr);
+    lv_label_set_text(label, "Hello, LVGL!");
+    lv_obj_set_style_text_color(label, lv_color_hex(0x00E5FF), LV_PART_MAIN);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_obj_center(label);
+
+    lvgl_port_unlock();
+}
 
 void log_board_info() {
     esp_chip_info_t chip{};
@@ -50,11 +72,11 @@ extern "C" void app_main(void) {
 
     log_board_info();
 
-    // Bring up the SH8601 AMOLED and confirm the panel with a test pattern.
+    // Bring up the SH8601 AMOLED, then attach LVGL and draw a hello-world label.
     ESP_ERROR_CHECK(display_init());
-    display_draw_test_pattern();
+    ESP_ERROR_CHECK(lvgl_port_init(display_panel(), display_io()));
+    show_hello_world();
 
-    // TODO: attach LVGL to the panel (flush cb + tick) for the UI.
     // TODO: bring up the rotary encoder (PCNT on KNOB_DATA_A/B + button on KNOB_KEY).
     // TODO: drive the fan(s) — e.g. LEDC PWM channel(s) for speed control.
 

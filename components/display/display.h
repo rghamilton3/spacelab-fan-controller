@@ -19,6 +19,11 @@ esp_err_t display_init(void);
 // Use with esp_lcd_panel_draw_bitmap() to push RGB565 pixels.
 esp_lcd_panel_handle_t display_panel(void);
 
+// Handle to the panel's QSPI IO channel (NULL before display_init() succeeds).
+// Needed to register the "colour transfer done" event that LVGL uses to know a
+// flush has landed, and to send raw SH8601 commands.
+esp_lcd_panel_io_handle_t display_io(void);
+
 // Set AMOLED brightness (0 = off, 255 = max) via the SH8601 0x51 register.
 esp_err_t display_set_brightness(uint8_t level);
 

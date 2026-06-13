@@ -125,9 +125,42 @@ I (1318) display: SH8601 390x390 ready
 I (1338) display: test pattern drawn
 ```
 
-## Next step: LVGL
+## LVGL
 
-LVGL 9.3 is already pulled as a managed component but not yet wired to the panel.
-The integration needs: a flush callback bridging LVGL → `esp_lcd_panel_draw_bitmap()`
-(with the RGB565 byte swap), draw buffers in PSRAM, an `esp_timer` LVGL tick, and
-the LVGL handler task.
+LVGL 9.3 (managed component `lvgl/lvgl`) is bound to the panel by the
+[`lvgl_port`](../components/lvgl_port/) component — hand-rolled rather than using
+`esp_lvgl_port`, to keep the display path transparent and match the `display`
+component's style.
+
+```c
+esp_err_t lvgl_port_init(esp_lcd_panel_handle_t panel, esp_lcd_panel_io_handle_t io);
+bool      lvgl_port_lock(uint32_t timeout_ms);  // 0 = wait forever
+void      lvgl_port_unlock(void);
+```
+
+Call `lvgl_port_init(display_panel(), display_io())` once, after `display_init()`.
+It then:
+
+1. `lv_init()`, and drives the LVGL tick from `esp_timer_get_time()` via
+   `lv_tick_set_cb` (no separate periodic timer needed).
+2. Creates a 390×390 display with **two partial-render draw buffers** of 39 lines
+   each (~30 KB), allocated `MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL`.
+3. Registers a **flush callback** that byte-swaps to big-endian RGB565
+   (`lv_draw_sw_rgb565_swap()` — see *Pixel format* above) then DMAs the area with
+   `esp_lcd_panel_draw_bitmap()`. The panel IO's `on_color_trans_done` event calls
+   `lv_display_flush_ready()`, so the flush is asynchronous.
+4. Spawns the LVGL task running `lv_timer_handler()` under a recursive mutex.
+
+### Gotcha: the SH8601 rejects odd-aligned windows
+
+The panel only accepts **even** column/row window bounds. LVGL can invalidate
+arbitrary (odd) areas, so `lvgl_port` registers an `LV_EVENT_INVALIDATE_AREA`
+rounder that grows each area to even `x1`/`y1` and odd `x2`/`y2` (width and height
+always even). Without it, partial flushes land shifted or torn.
+
+### Thread safety
+
+LVGL is **not** thread-safe. Any LVGL call from a task other than the LVGL task
+(e.g. building UI from `app_main`) must be wrapped in
+`lvgl_port_lock()` / `lvgl_port_unlock()`. The "Hello, LVGL!" label in
+`app_main.cpp` (`show_hello_world()`) is the reference example.

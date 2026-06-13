@@ -124,6 +124,11 @@ esp_lcd_panel_handle_t display_panel(void)
     return s_panel;
 }
 
+esp_lcd_panel_io_handle_t display_io(void)
+{
+    return s_io;
+}
+
 esp_err_t display_set_brightness(uint8_t level)
 {
     if (s_io == NULL) {
