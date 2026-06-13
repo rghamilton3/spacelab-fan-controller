@@ -17,7 +17,8 @@ Scaffolded from the upstream `espidf-v5.4` reference and ported to ESP-IDF 6.
 | Encoder | quadrature + push | A 1, B 2, KEY 0 |
 | Buzzer | — | 17 |
 
-Full pin map: [`components/board/pin_config.h`](components/board/pin_config.h).
+Full pin map and board details: **[docs/hardware.md](docs/hardware.md)**
+(source of truth: [`components/board/pin_config.h`](components/board/pin_config.h)).
 
 ## Layout
 
@@ -33,35 +34,32 @@ components/board/
 components/display/
   display.c / display.h  SH8601 AMOLED bring-up over QSPI + test pattern
   idf_component.yml      managed dep (espressif/esp_lcd_sh8601 ^2.0.0)
+docs/                    detailed documentation (see below)
 ```
 
-## Display
+## Documentation
 
-The 1.2" SH8601 AMOLED is driven via Espressif's `esp_lcd_sh8601` managed
-component over QSPI (SPI2, 40 MHz, RGB565) — not the 5.4-era LilyGO C++ driver.
-`display_init()` powers the panel rail (VCI_EN / GPIO3 high), installs the
-panel, turns it on, and sets brightness; `display_draw_test_pattern()` paints
-four colour bars as an "is it alive?" check. LVGL is pulled but not yet wired to
-the panel (next step).
+| Doc | Contents |
+|---|---|
+| **[docs/hardware.md](docs/hardware.md)** | Board specs, full pin map, peripheral status |
+| **[docs/display.md](docs/display.md)** | SH8601 AMOLED bring-up, QSPI gotchas, troubleshooting |
+| **[docs/development.md](docs/development.md)** | Build/flash, project layout, ESP-IDF 6 port notes |
+
+## Status
+
+- ✅ **Display** — SH8601 AMOLED working over QSPI (verified on hardware).
+  See [docs/display.md](docs/display.md).
+- ⬜ **LVGL** — pulled as a managed component, not yet wired to the panel.
+- ⬜ **Encoder, touch, buzzer, fan PWM** — not yet implemented.
 
 ## Build & flash
 
 ```bash
-# 1. Export ESP-IDF 6 (adjust the path to your install)
-. $HOME/.espressif/v6.0.1/esp-idf/export.sh
-
-# 2. From this directory
-idf.py set-target esp32s3      # first time only
+. $HOME/.espressif/v6.0.1/esp-idf/export.sh   # adjust to your IDF install
+idf.py set-target esp32s3                      # first time only
 idf.py build
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-## Notes on the ESP-IDF 6 port
-
-- The upstream display stack (LilyGO `cpp_bus_driver`, `SensorLib`) was **not**
-  vendored — those are 5.4-era C++ submodules that need patching for IDF 6.
-  Bring the AMOLED up incrementally (see the TODOs in `app_main.cpp`).
-- `CONFIG_SPIRAM_SPEED_80M` requires `CONFIG_IDF_EXPERIMENTAL_FEATURES=y`
-  (both set in `sdkconfig.defaults`).
-- LVGL 9.3 is pulled as a managed component so the UI layer is ready, but it is
-  not yet initialised.
+Full details, configuration notes, and the ESP-IDF 6 port rationale are in
+[docs/development.md](docs/development.md).

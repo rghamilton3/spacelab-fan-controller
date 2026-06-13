@@ -91,7 +91,7 @@ esp_err_t display_init(void)
         esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &io_cfg, &s_io),
         TAG, "new_panel_io_spi failed");
 
-    // 4. SH8601 panel — default vendor init (init_cmds NULL), QSPI mode.
+    // 4. SH8601 panel — panel-specific init list (s_init_cmds), QSPI mode.
     ESP_LOGI(TAG, "Install SH8601 panel driver");
     const sh8601_vendor_config_t vendor_cfg = {
         .init_cmds = s_init_cmds,
