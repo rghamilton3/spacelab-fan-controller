@@ -1,0 +1,32 @@
+# Board: LilyGO T-Encoder-Pro — ESP32-S3-R8, 16MB flash, 8MB Octal SPI PSRAM.
+# These defaults are applied on a fresh `idf.py build`; tweak via `idf.py menuconfig`.
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# --- Flash ---
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+
+# --- Custom partition table (partitions.csv) ---
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- PSRAM: Octal SPI @ 80MHz (80MHz requires experimental features) ---
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_IDF_EXPERIMENTAL_FEATURES=y
+
+# --- FATFS (long file name support, kept for future SPIFFS/FATFS asset use) ---
+CONFIG_FATFS_LFN_HEAP=y
+
+# --- LVGL 9.x (managed component slot; safe to keep even before the UI is wired) ---
+CONFIG_LV_CONF_SKIP=y
+CONFIG_LV_USE_OBSERVER=y
+CONFIG_LV_USE_SYSMON=y
+CONFIG_LV_USE_PERF_MONITOR=y
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_FONT_MONTSERRAT_16=y
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_48=y

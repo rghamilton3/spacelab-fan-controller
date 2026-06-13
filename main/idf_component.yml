@@ -1,0 +1,8 @@
+## IDF Component Manager manifest for the application.
+## Run `idf.py reconfigure` (or `build`) to fetch these into managed_components/.
+dependencies:
+  idf:
+    version: ">=6.0"
+  ## LVGL slot — pulled now so the UI layer is ready when the display is wired up.
+  lvgl/lvgl:
+    version: "~9.3.0"
