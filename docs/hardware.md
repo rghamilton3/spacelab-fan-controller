@@ -48,12 +48,22 @@ copied verbatim from the LilyGO reference. Reproduced here for reference:
 
 Shares the I2C bus below.
 
-### I2C bus (shared: touch + any sensors)
+### I2C buses
 
-| Signal | GPIO | Macro |
-|---|---|---|
-| SDA | 5 | `IIC_SDA` |
-| SCL | 6 | `IIC_SCL` |
+The on-board touch controller and the external sensors run on **separate** I2C
+buses:
+
+| Bus | Signal | GPIO | Macro |
+|---|---|---|---|
+| Touch (CHSC5816) | SDA | 5 | `IIC_SDA` |
+| Touch (CHSC5816) | SCL | 6 | `IIC_SCL` |
+| Sensors (Qwiic) | SDA | 16 | `SENSOR_IIC_SDA` |
+| Sensors (Qwiic) | SCL | 15 | `SENSOR_IIC_SCL` |
+
+The sensor bus is brought up by the `i2c_bus` component (port 0, internal
+pull-ups). A SparkFun Qwiic **TMP117** rack-temperature sensor sits on it at
+address `0x48` (driver: `tmp117` component), feeding the rack temperature UI.
+The sensor pins are local wiring, not part of the LilyGO reference.
 
 ### Rotary encoder (quadrature + push)
 
@@ -79,6 +89,8 @@ Shares the I2C bus below.
 |---|---|
 | AMOLED display | ✅ working — [display.md](display.md) |
 | PSRAM / flash | ✅ configured in `sdkconfig.defaults` |
+| I2C bus | ✅ working — `i2c_bus` component (port 0, GPIO5/6) |
+| TMP117 temp sensor | ✅ working — `tmp117` component, drives the rack temp UI |
 | Rotary encoder | ⬜ not yet implemented |
 | Touch (CHSC5816) | ⬜ not yet implemented |
 | Buzzer | ⬜ not yet implemented |

@@ -12,9 +12,16 @@
 /* ---------------- Buzzer ---------------- */
 #define BUZZER_DATA     17
 
-/* ---------------- I2C bus (shared: touch + any I2C sensors) ---------------- */
+/* ---------------- I2C bus — on-board touch (CHSC5816) ---------------- */
 #define IIC_SDA         5
 #define IIC_SCL         6
+
+/* ---------------- I2C bus — external Qwiic sensors (TMP117, ...) ----------------
+ * Local wiring, NOT from the LilyGO reference: the Qwiic sensor chain is run on
+ * its own pins rather than sharing the on-board touch bus above.
+ */
+#define SENSOR_IIC_SDA  16
+#define SENSOR_IIC_SCL  15
 
 /* ---------------- Capacitive touch (CHSC5816, on the I2C bus) ---------------- */
 #define TOUCH_INT       9
