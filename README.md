@@ -43,6 +43,7 @@ docs/                    detailed documentation (see below)
 |---|---|
 | **[docs/hardware.md](docs/hardware.md)** | Board specs, full pin map, peripheral status |
 | **[docs/display.md](docs/display.md)** | SH8601 AMOLED bring-up, QSPI gotchas, troubleshooting |
+| **[docs/telemetry.md](docs/telemetry.md)** | USB telemetry line protocol streamed to the HUD |
 | **[docs/development.md](docs/development.md)** | Build/flash, project layout, ESP-IDF 6 port notes |
 
 ## Status
@@ -55,6 +56,8 @@ docs/                    detailed documentation (see below)
 - ✅ **Fan tach** — slot-1 RPM via PCNT (GPIO44), shown on the UI.
 - ✅ **Encoder** — knob sets fan speed (5%/detent); push toggles quiet (0%) /
   restore. The last speed is persisted to NVS across reboots.
+- ✅ **Telemetry** — temp/RPM/duty streamed to the HUD as framed lines over the
+  USB console. See [docs/telemetry.md](docs/telemetry.md).
 - ⬜ **Touch, buzzer** — not yet implemented.
 
 ## Build & flash

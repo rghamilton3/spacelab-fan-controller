@@ -25,6 +25,7 @@
 #include "fan_tach.h"
 #include "fan_pwm.h"
 #include "encoder.h"
+#include "telemetry.h"
 #include "ui.h"
 
 namespace {
@@ -49,6 +50,9 @@ constexpr TickType_t kEncoderPeriod = pdMS_TO_TICKS(20);  // knob poll + button 
 constexpr int64_t kDutySaveIdleUs = 3'000'000;  // 3 s
 constexpr char kNvsNamespace[] = "fan";
 constexpr char kNvsDutyKey[] = "duty";
+
+// How often the rack telemetry line is streamed to the HUD over USB.
+constexpr uint32_t kTelemetryPeriodMs = 1000;
 
 tmp117_handle_t s_tmp117 = nullptr;
 fan_tach_handle_t s_fan_tach = nullptr;
@@ -75,6 +79,7 @@ void temp_task(void *) {
             ui_rack_set_temp(celsius, ok);
             lvgl_port_unlock();
         }
+        telemetry_set_temp(celsius, ok);
 
         vTaskDelay(kTempPeriod);
     }
@@ -132,6 +137,7 @@ void tach_task(void *) {
             ui_rack_set_rpm(filtered, true);
             lvgl_port_unlock();
         }
+        telemetry_set_rpm(filtered, true);
     }
 }
 
@@ -223,6 +229,7 @@ void encoder_task(void *) {
                 ui_rack_set_duty(duty);
                 lvgl_port_unlock();
             }
+            telemetry_set_duty(duty, quiet);
 
             s_duty = duty;
             dirty = true;
@@ -314,6 +321,7 @@ extern "C" void app_main(void) {
         s_duty = load_saved_duty(kFanDutyDefault);
         ESP_ERROR_CHECK(fan_pwm_set_percent(s_duty));
         ESP_LOGI(kTag, "fan PWM set to %.0f%%", s_duty);
+        telemetry_set_duty(s_duty, false);
     } else {
         ESP_LOGE(kTag, "fan PWM init failed: %s — fans uncontrolled", esp_err_to_name(perr));
     }
@@ -340,6 +348,11 @@ extern "C" void app_main(void) {
             ESP_LOGE(kTag, "encoder init failed: %s — knob disabled", esp_err_to_name(eerr));
         }
     }
+
+    // Stream rack telemetry (temp/RPM/duty) to the HUD over the USB console.
+    // Started last and unconditionally: it reports each reading's validity, so a
+    // missing sensor just shows up as temp_ok/rpm_ok=false rather than silence.
+    ESP_ERROR_CHECK(telemetry_init(kTelemetryPeriodMs));
 
     ESP_LOGI(kTag, "SpaceLab fan controller booted.");
 }
