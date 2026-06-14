@@ -77,6 +77,16 @@ The sensor pins are local wiring, not part of the LilyGO reference.
 > at reset puts the chip into download mode — expected, but worth knowing when
 > debugging "won't boot" reports.
 
+The encoder drives fan speed, read by the `encoder` component using the **PCNT**
+peripheral in two-channel quadrature mode (4 counts/detent, 4× decode) on a
+separate PCNT unit from the tach. Each detent changes the commanded duty by 5%;
+pressing the knob toggles "quiet" (drop to 0%, press again to restore the prior
+speed), and turning the knob cancels quiet. The latest speed is saved to NVS
+(namespace `fan`, key `duty`) a few seconds after the knob falls idle, so the
+rack returns to the same speed after a power cycle. See `app_main.cpp`
+`encoder_task` for the control loop. Phases A/B and the switch all use internal
+pull-ups (the encoder's contacts are otherwise open); swap A/B to flip direction.
+
 ### Buzzer
 
 | Signal | GPIO | Macro |
@@ -133,7 +143,7 @@ fleet: 4× NF-A4x20 PWM (max 5000 RPM) + 2× NF-S12A PWM (max 1200 RPM), ~5 W to
 | PSRAM / flash | ✅ configured in `sdkconfig.defaults` |
 | I2C bus | ✅ working — `i2c_bus` component (port 0, GPIO5/6) |
 | TMP117 temp sensor | ✅ working — `tmp117` component, drives the rack temp UI |
-| Rotary encoder | ⬜ not yet implemented |
+| Rotary encoder | ✅ working — `encoder` component (PCNT quadrature, GPIO1/2 + push GPIO0), drives fan duty |
 | Touch (CHSC5816) | ⬜ not yet implemented |
 | Buzzer | ⬜ not yet implemented |
 | Fan tach (RPM) | ✅ working — `fan_tach` component (PCNT, GPIO44) |

@@ -49,8 +49,13 @@ docs/                    detailed documentation (see below)
 
 - ✅ **Display** — SH8601 AMOLED working over QSPI (verified on hardware).
   See [docs/display.md](docs/display.md).
-- ⬜ **LVGL** — pulled as a managed component, not yet wired to the panel.
-- ⬜ **Encoder, touch, buzzer, fan PWM** — not yet implemented.
+- ✅ **LVGL** — wired to the panel; drives the rack dashboard UI.
+- ✅ **TMP117** — rack temperature sensor on the Qwiic I2C bus, shown on the UI.
+- ✅ **Fan PWM** — 25 kHz LEDC output to the ARCTIC hub (ganged, GPIO43).
+- ✅ **Fan tach** — slot-1 RPM via PCNT (GPIO44), shown on the UI.
+- ✅ **Encoder** — knob sets fan speed (5%/detent); push toggles quiet (0%) /
+  restore. The last speed is persisted to NVS across reboots.
+- ⬜ **Touch, buzzer** — not yet implemented.
 
 ## Build & flash
 

@@ -13,7 +13,9 @@
 #include "esp_psram.h"
 #include "esp_system.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs_flash.h"
+#include "nvs.h"
 
 #include "pin_config.h"
 #include "display.h"
@@ -22,6 +24,7 @@
 #include "tmp117.h"
 #include "fan_tach.h"
 #include "fan_pwm.h"
+#include "encoder.h"
 #include "ui.h"
 
 namespace {
@@ -34,13 +37,25 @@ constexpr TickType_t kTempPeriod = pdMS_TO_TICKS(1000);
 // resolution at low RPM (fewer pulses to count); 1 s is a good default.
 constexpr TickType_t kTachPeriod = pdMS_TO_TICKS(1000);
 
-// Fixed fan duty until the encoder / temperature curve drives it. All fans on
-// the hub share this single duty cycle (ganged). Set to full speed for now so
-// the tach reading can be checked against the fan's rated max.
-constexpr float kFanDutyPercent = 100.0f;
+// Fan duty (all fans on the hub share this one duty cycle — ganged). The encoder
+// drives it; these set the starting point and feel. kFanDutyDefault applies only
+// the first boot, before anything has been saved to NVS.
+constexpr float kFanDutyDefault = 50.0f;     // mid-range until the knob/NVS says otherwise
+constexpr float kFanDutyStep = 5.0f;         // duty change per encoder detent
+constexpr TickType_t kEncoderPeriod = pdMS_TO_TICKS(20);  // knob poll + button debounce cadence
+
+// Persist the duty only once the knob has been still this long, so a sweep
+// through many detents costs one flash write, not dozens.
+constexpr int64_t kDutySaveIdleUs = 3'000'000;  // 3 s
+constexpr char kNvsNamespace[] = "fan";
+constexpr char kNvsDutyKey[] = "duty";
 
 tmp117_handle_t s_tmp117 = nullptr;
 fan_tach_handle_t s_fan_tach = nullptr;
+encoder_handle_t s_encoder = nullptr;
+
+// Commanded fan duty (%). Set by app_main at boot, then owned by encoder_task.
+float s_duty = kFanDutyDefault;
 
 // Polls the TMP117 and pushes each reading into the UI (under the LVGL lock,
 // since this runs off the LVGL task). A failed read shows the placeholder
@@ -120,6 +135,108 @@ void tach_task(void *) {
     }
 }
 
+// Returns the duty saved in NVS, or `fallback` if nothing is stored yet (first
+// boot) or NVS can't be read.
+float load_saved_duty(float fallback) {
+    nvs_handle_t h;
+    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) {
+        return fallback;  // namespace absent until the first save
+    }
+    uint8_t v = 0;
+    esp_err_t err = nvs_get_u8(h, kNvsDutyKey, &v);
+    nvs_close(h);
+    if (err != ESP_OK) {
+        return fallback;
+    }
+    return static_cast<float>(v > 100 ? 100 : v);
+}
+
+// Writes the duty to NVS (rounded to a whole percent). Best-effort: a failure is
+// logged but never disrupts fan control.
+void save_duty(float duty) {
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &h);
+    if (err != ESP_OK) {
+        ESP_LOGW(kTag, "NVS open for duty save failed: %s", esp_err_to_name(err));
+        return;
+    }
+    err = nvs_set_u8(h, kNvsDutyKey, static_cast<uint8_t>(duty + 0.5f));
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
+    nvs_close(h);
+    if (err != ESP_OK) {
+        ESP_LOGW(kTag, "NVS duty save failed: %s", esp_err_to_name(err));
+    }
+}
+
+// Polls the encoder and turns it into fan duty. Each detent nudges the duty by
+// kFanDutyStep; a button press toggles "quiet" (drop to 0% and back to the
+// previous setting), and turning the knob cancels quiet. Changes apply to the
+// hub immediately and refresh the UI; the latest value is persisted to NVS once
+// the knob falls idle.
+void encoder_task(void *) {
+    float duty = s_duty;       // start from the value app_main already applied
+    float pre_quiet = duty;    // duty to restore when leaving quiet mode
+    bool quiet = false;
+    bool btn_prev = false;
+    bool dirty = false;        // changed since the last NVS save
+    int64_t last_change_us = 0;
+
+    while (true) {
+        vTaskDelay(kEncoderPeriod);
+
+        bool changed = false;
+
+        int delta = 0;
+        if (encoder_read_delta(s_encoder, &delta) == ESP_OK && delta != 0) {
+            duty += static_cast<float>(delta) * kFanDutyStep;
+            if (duty < 0.0f) duty = 0.0f;
+            if (duty > 100.0f) duty = 100.0f;
+            quiet = false;     // any deliberate turn exits quiet mode
+            changed = true;
+        }
+
+        bool btn = false;
+        encoder_button_pressed(s_encoder, &btn);
+        if (btn && !btn_prev) {  // act on the press edge, not the whole hold
+            if (!quiet) {
+                pre_quiet = duty;
+                duty = 0.0f;
+                quiet = true;
+            } else {
+                duty = pre_quiet;
+                quiet = false;
+            }
+            changed = true;
+        }
+        btn_prev = btn;
+
+        if (changed) {
+            esp_err_t err = fan_pwm_set_percent(duty);
+            if (err != ESP_OK) {
+                ESP_LOGW(kTag, "fan PWM set failed: %s", esp_err_to_name(err));
+            }
+            ESP_LOGI(kTag, "fan duty -> %.0f%%%s", duty, quiet ? " (quiet)" : "");
+
+            if (lvgl_port_lock(0)) {
+                ui_rack_set_duty(duty);
+                lvgl_port_unlock();
+            }
+
+            s_duty = duty;
+            dirty = true;
+            last_change_us = esp_timer_get_time();
+        }
+
+        if (dirty && esp_timer_get_time() - last_change_us >= kDutySaveIdleUs) {
+            save_duty(duty);
+            dirty = false;
+            ESP_LOGI(kTag, "fan duty %.0f%% persisted", duty);
+        }
+    }
+}
+
 void log_board_info() {
     esp_chip_info_t chip{};
     esp_chip_info(&chip);
@@ -189,16 +306,40 @@ extern "C" void app_main(void) {
 
     // Fan PWM (ganged — one duty drives the whole hub). Driving the line to a
     // defined level also stops the fans wandering as they do when it floats.
+    // Restore the last knob setting from NVS so the rack comes back as it was.
+    bool pwm_ok = false;
     esp_err_t perr = fan_pwm_init(FAN_PWM, FAN_PWM_FREQ_HZ_DEFAULT);
     if (perr == ESP_OK) {
-        ESP_ERROR_CHECK(fan_pwm_set_percent(kFanDutyPercent));
-        ESP_LOGI(kTag, "fan PWM set to %.0f%%", kFanDutyPercent);
+        pwm_ok = true;
+        s_duty = load_saved_duty(kFanDutyDefault);
+        ESP_ERROR_CHECK(fan_pwm_set_percent(s_duty));
+        ESP_LOGI(kTag, "fan PWM set to %.0f%%", s_duty);
     } else {
         ESP_LOGE(kTag, "fan PWM init failed: %s — fans uncontrolled", esp_err_to_name(perr));
     }
 
-    // TODO: bring up the rotary encoder (PCNT on KNOB_DATA_A/B + button on KNOB_KEY).
-    // TODO: drive fan duty from the encoder and/or a temperature curve.
+    if (lvgl_port_lock(0)) {
+        ui_rack_set_duty(s_duty);
+        lvgl_port_unlock();
+    }
+
+    // Rotary encoder drives the fan duty: PCNT quadrature on KNOB_DATA_A/B, push
+    // switch on KNOB_KEY. No point running it without working PWM to drive.
+    if (pwm_ok) {
+        const encoder_config_t enc_cfg = {
+            .gpio_a = KNOB_DATA_A,
+            .gpio_b = KNOB_DATA_B,
+            .gpio_button = KNOB_KEY,
+            .counts_per_detent = ENCODER_COUNTS_PER_DETENT_DEFAULT,
+            .glitch_ns = 1000,
+        };
+        esp_err_t eerr = encoder_init(&enc_cfg, &s_encoder);
+        if (eerr == ESP_OK) {
+            xTaskCreate(encoder_task, "encoder", 4096, nullptr, 5, nullptr);
+        } else {
+            ESP_LOGE(kTag, "encoder init failed: %s — knob disabled", esp_err_to_name(eerr));
+        }
+    }
 
     ESP_LOGI(kTag, "SpaceLab fan controller booted.");
 }

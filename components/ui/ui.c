@@ -1,8 +1,9 @@
 // The dashboard screen.
 //
-// A "RACK TEMP" title above a large °C readout that recolours by threshold, then
-// a "FAN RPM" block below it, so the rack's health and the fans' state both read
-// at a glance from across the room.
+// A compact "RACK TEMP" readout (recolours by threshold) sits up top for
+// context; below it the large "FAN SPEED" percentage — the duty the encoder
+// drives — is the hero value, with the measured RPM beneath it as feedback, so
+// what you're setting and what the fans are actually doing read at a glance.
 
 #include "ui.h"
 
@@ -25,7 +26,12 @@
 // Fan RPM accent: cyan while spinning, gray when stalled (valid 0 RPM).
 #define COLOR_RPM 0x00E5FF
 
+// Fan-speed (commanded duty) accent: white, so the value you're setting reads as
+// the brightest thing on the screen.
+#define COLOR_DUTY 0xFFFFFF
+
 static lv_obj_t *s_temp_value;
+static lv_obj_t *s_duty_value;
 static lv_obj_t *s_rpm_value;
 
 static lv_color_t temp_color(float c)
@@ -39,13 +45,13 @@ static lv_color_t temp_color(float c)
     return lv_color_hex(COLOR_COOL);
 }
 
-// Creates a dimmed section title centred at the given vertical offset.
-static void make_title(lv_obj_t *scr, const char *text, int y)
+// Creates a dimmed section title in `font`, centred at the given vertical offset.
+static void make_title(lv_obj_t *scr, const char *text, const lv_font_t *font, int y)
 {
     lv_obj_t *title = lv_label_create(scr);
     lv_label_set_text(title, text);
     lv_obj_set_style_text_color(title, lv_color_hex(COLOR_DIM), LV_PART_MAIN);
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_obj_set_style_text_font(title, font, LV_PART_MAIN);
     lv_obj_align(title, LV_ALIGN_CENTER, 0, y);
 }
 
@@ -54,18 +60,25 @@ void ui_rack_init(void)
     lv_obj_t *scr = lv_screen_active();
     lv_obj_set_style_bg_color(scr, lv_color_black(), LV_PART_MAIN);
 
-    // Two stacked readouts, kept within the 390x390 round panel's safe centre.
-    make_title(scr, "RACK TEMP", -120);
+    // Three stacked readouts, kept within the 390x390 round panel's safe centre:
+    // a compact temperature up top, the big fan-speed hero in the middle, and the
+    // measured RPM beneath it.
+    make_title(scr, "RACK TEMP", &lv_font_montserrat_16, -150);
     s_temp_value = lv_label_create(scr);
-    lv_obj_set_style_text_font(s_temp_value, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_obj_align(s_temp_value, LV_ALIGN_CENTER, 0, -75);
+    lv_obj_set_style_text_font(s_temp_value, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_obj_align(s_temp_value, LV_ALIGN_CENTER, 0, -118);
 
-    make_title(scr, "FAN RPM", 40);
+    make_title(scr, "FAN SPEED", &lv_font_montserrat_24, -55);
+    s_duty_value = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_duty_value, &lv_font_montserrat_48, LV_PART_MAIN);
+    lv_obj_align(s_duty_value, LV_ALIGN_CENTER, 0, 0);
+
     s_rpm_value = lv_label_create(scr);
-    lv_obj_set_style_text_font(s_rpm_value, &lv_font_montserrat_48, LV_PART_MAIN);
-    lv_obj_align(s_rpm_value, LV_ALIGN_CENTER, 0, 85);
+    lv_obj_set_style_text_font(s_rpm_value, &lv_font_montserrat_24, LV_PART_MAIN);
+    lv_obj_align(s_rpm_value, LV_ALIGN_CENTER, 0, 78);
 
-    ui_rack_set_temp(0.0f, false);  // start both on the placeholder
+    ui_rack_set_temp(0.0f, false);  // start the readouts on their placeholders
+    ui_rack_set_duty(0.0f);
     ui_rack_set_rpm(0.0f, false);
 }
 
@@ -88,6 +101,21 @@ void ui_rack_set_temp(float celsius, bool valid)
     snprintf(buf, sizeof(buf), "%.1f " DEG "C", celsius);
     lv_label_set_text(s_temp_value, buf);
     lv_obj_set_style_text_color(s_temp_value, temp_color(celsius), LV_PART_MAIN);
+}
+
+void ui_rack_set_duty(float percent)
+{
+    if (s_duty_value == NULL) {
+        return;
+    }
+
+    if (percent < 0.0f) percent = 0.0f;
+    if (percent > 100.0f) percent = 100.0f;
+
+    // Duty is shown as a whole percent; no float formatting needed (see note in
+    // ui_rack_set_temp on why lv_label_set_text_fmt is float-free here).
+    lv_label_set_text_fmt(s_duty_value, "%d%%", (int)(percent + 0.5f));
+    lv_obj_set_style_text_color(s_duty_value, lv_color_hex(COLOR_DUTY), LV_PART_MAIN);
 }
 
 void ui_rack_set_rpm(float rpm, bool valid)
