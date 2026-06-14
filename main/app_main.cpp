@@ -112,6 +112,11 @@ void tach_task(void *) {
 
         float filtered = tach_median(window, filled);
         ESP_LOGI(kTag, "fan RPM: %.0f (raw %.0f)", filtered, rpm);
+
+        if (lvgl_port_lock(0)) {
+            ui_rack_set_rpm(filtered, true);
+            lvgl_port_unlock();
+        }
     }
 }
 
