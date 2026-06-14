@@ -111,10 +111,19 @@ tach rising edges (2 pulses/rev) and divides by elapsed time. See `app_main.cpp`
 
 Speed is set by the `fan_pwm` component using the **LEDC** peripheral: one 25 kHz
 channel on GPIO43 drives the hub's PWM input. All fans share this single duty
-cycle — the hub has no per-port control, so they move together (ganged). 3.3 V
-logic is within the Noctua PWM input threshold. Current fleet: 4× NF-A4x20 PWM
-(max 5000 RPM) + 2× NF-S12A PWM (max 1200 RPM), ~5 W total — far under the
-SATA/hub budget.
+cycle — the hub has no per-port control, so they move together (ganged). Current
+fleet: 4× NF-A4x20 PWM (max 5000 RPM) + 2× NF-S12A PWM (max 1200 RPM), ~5 W total
+— far under the SATA/hub budget.
+
+> **3.3 V PWM gives a compressed range.** Noctua fans want a 5 V PWM signal;
+> driven at 3.3 V (ESP32 direct, through the passive hub) they only partially obey.
+> A boot-time duty sweep measured the slot-1 NF-A4x20 spanning just **~2760 RPM at
+> 0% duty → ~4740 RPM at 100%** — monotonic and repeatable, but it never stops at
+> 0% and never reaches the full 5000. Accepted as-is: fans always spinning is fine
+> for a rack, and the band is usable for proportional control. A **5 V level
+> shifter (e.g. 74AHCT125)** would restore full range + clean 0%-off if deeper
+> turndown is ever needed. Do **not** use open-drain to a 5 V pull-up — ESP32-S3
+> GPIOs are not 5 V tolerant.
 
 ## Peripheral status in this firmware
 
