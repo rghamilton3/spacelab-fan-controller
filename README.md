@@ -1,5 +1,12 @@
 # SpaceLab Fan Controller
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.x-E7352C.svg?logo=espressif&logoColor=white)](https://docs.espressif.com/projects/esp-idf/en/latest/)
+[![Target](https://img.shields.io/badge/target-ESP32--S3-000000.svg?logo=espressif&logoColor=white)](https://www.espressif.com/en/products/socs/esp32-s3)
+[![LVGL](https://img.shields.io/badge/LVGL-~9.3-2C3E50.svg)](https://lvgl.io/)
+[![Language](https://img.shields.io/badge/C%20%2F%20C%2B%2B-00599C.svg?logo=c%2B%2B&logoColor=white)](https://en.cppreference.com/)
+[![Board](https://img.shields.io/badge/board-LilyGO%20T--Encoder--Pro-1B998B.svg)](https://github.com/Xinyuan-LilyGO/T-Encoder-Pro)
+
 ESP-IDF **v6.x** firmware for a fan controller built on the
 [LilyGO T-Encoder-Pro](https://github.com/Xinyuan-LilyGO/T-Encoder-Pro)
 (ESP32-S3-R8, 1.2" round AMOLED, rotary encoder).
