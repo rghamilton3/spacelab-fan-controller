@@ -46,3 +46,14 @@
 #define KNOB_DATA_A     1
 #define KNOB_DATA_B     2
 #define KNOB_KEY        0
+
+/* ---------------- Fan hub (ARCTIC 10-fold PWM distributor) ----------------
+ * Local wiring, NOT from the LilyGO reference. GPIO43/44 are the ESP32-S3 UART0
+ * TX/RX pins, free to repurpose because the console runs over native USB.
+ *
+ * TACH is the hub's RPM sense line (open-collector, ~2 pulses/rev). It needs a
+ * pull-up to 3.3 V (never 12 V), and the ESP32 ground MUST be common with the
+ * hub's SATA/PSU ground. The hub reports only fan slot 1's RPM.
+ */
+#define FAN_TACH        44      // U0RXD — fan hub TACH (RPM sense) input
+#define FAN_PWM         43      // U0TXD — fan hub PWM control output (not yet wired)

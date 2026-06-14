@@ -83,6 +83,39 @@ The sensor pins are local wiring, not part of the LilyGO reference.
 |---|---|---|
 | Buzzer | 17 | `BUZZER_DATA` |
 
+### Fan hub (ARCTIC 10-fold PWM distributor, SATA-powered)
+
+Local wiring, not from the LilyGO reference. GPIO43/44 are the ESP32-S3 UART0
+TX/RX pins, free to repurpose because the console runs over native USB.
+
+| Signal | GPIO | Macro | Direction |
+|---|---|---|---|
+| TACH (RPM sense) | 44 | `FAN_TACH` | input (PCNT) |
+| PWM (speed control) | 43 | `FAN_PWM` | output (LEDC, 25 kHz) |
+
+The hub's motherboard plug has only **PWM (pin 4)** and **TACH (pin 3)**
+populated; +12 V and GND come from the SATA lead. It forwards **only fan slot 1's
+RPM** to the host, so one tach channel covers the whole hub.
+
+> **Wiring rules — read before connecting:**
+> - **Common ground is mandatory.** The 2-pin motherboard plug carries no ground,
+>   so tie an ESP32 **GND** to the hub's **SATA/PSU ground** or the
+>   open-collector tach has no return path.
+> - **Pull TACH up to 3.3 V only — never 12 V.** The `fan_tach` driver enables the
+>   internal pull-up; for long rack runs add an external 10 kΩ to 3.3 V instead.
+> - Leave the hub's 12 V pin disconnected from the ESP32.
+
+RPM is read by the `fan_tach` component using the **PCNT** peripheral: it counts
+tach rising edges (2 pulses/rev) and divides by elapsed time. See `app_main.cpp`
+`tach_task` for the sampling loop.
+
+Speed is set by the `fan_pwm` component using the **LEDC** peripheral: one 25 kHz
+channel on GPIO43 drives the hub's PWM input. All fans share this single duty
+cycle — the hub has no per-port control, so they move together (ganged). 3.3 V
+logic is within the Noctua PWM input threshold. Current fleet: 4× NF-A4x20 PWM
+(max 5000 RPM) + 2× NF-S12A PWM (max 1200 RPM), ~5 W total — far under the
+SATA/hub budget.
+
 ## Peripheral status in this firmware
 
 | Peripheral | Status |
@@ -94,4 +127,5 @@ The sensor pins are local wiring, not part of the LilyGO reference.
 | Rotary encoder | ⬜ not yet implemented |
 | Touch (CHSC5816) | ⬜ not yet implemented |
 | Buzzer | ⬜ not yet implemented |
-| Fan PWM output | ⬜ not yet implemented (application target) |
+| Fan tach (RPM) | ✅ working — `fan_tach` component (PCNT, GPIO44) |
+| Fan PWM output | ✅ working — `fan_pwm` component (LEDC, GPIO43, 25 kHz, ganged) |
