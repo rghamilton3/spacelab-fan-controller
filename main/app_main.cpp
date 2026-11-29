@@ -1,12 +1,18 @@
 // SpaceLab Fan Controller — application entry point.
 //
 // Scaffolded from the LilyGO T-Encoder-Pro reference, ported to ESP-IDF v6.x.
-// Brings up NVS, the AMOLED + LVGL, and the shared I2C bus, then runs the rack
-// temperature UI fed by a TMP117. Fan control hangs off the TODOs below.
+// Brings up NVS, the AMOLED + LVGL, the shared I2C bus and the fan hub, then
+// runs the fans automatically from three inputs: the rack TMP117, and the NAS
+// CPU and NVMe temperatures pushed over Wi-Fi (see components/net_api). The
+// knob is a timed manual override on top of that. Curves and safety thresholds
+// live in components/fan_curve.
 
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/task.h"
 
 #include "esp_chip_info.h"
@@ -15,7 +21,6 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "nvs_flash.h"
-#include "nvs.h"
 
 #include "pin_config.h"
 #include "display.h"
@@ -24,7 +29,10 @@
 #include "tmp117.h"
 #include "fan_tach.h"
 #include "fan_pwm.h"
+#include "fan_curve.h"
 #include "encoder.h"
+#include "nas_input.h"
+#include "net_api.h"
 #include "telemetry.h"
 #include "ui.h"
 
@@ -38,18 +46,20 @@ constexpr TickType_t kTempPeriod = pdMS_TO_TICKS(1000);
 // resolution at low RPM (fewer pulses to count); 1 s is a good default.
 constexpr TickType_t kTachPeriod = pdMS_TO_TICKS(1000);
 
-// Fan duty (all fans on the hub share this one duty cycle — ganged). The encoder
-// drives it; these set the starting point and feel. kFanDutyDefault applies only
-// the first boot, before anything has been saved to NVS.
-constexpr float kFanDutyDefault = 50.0f;     // mid-range until the knob/NVS says otherwise
-constexpr float kFanDutyStep = 5.0f;         // duty change per encoder detent
-constexpr TickType_t kEncoderPeriod = pdMS_TO_TICKS(20);  // knob poll + button debounce cadence
+// Knob feel and override behaviour. Turning the knob, or pressing it for quiet,
+// holds that duty for kOverrideUs and then hands back to the automatic curve.
+// A press while overridden returns to automatic immediately.
+constexpr float kFanDutyStep = 5.0f;                       // duty change per detent
+constexpr TickType_t kEncoderPeriod = pdMS_TO_TICKS(20);   // knob poll + debounce
+constexpr int64_t kOverrideUs = 30LL * 60 * 1000 * 1000;   // 30 min
 
-// Persist the duty only once the knob has been still this long, so a sweep
-// through many detents costs one flash write, not dozens.
-constexpr int64_t kDutySaveIdleUs = 3'000'000;  // 3 s
-constexpr char kNvsNamespace[] = "fan";
-constexpr char kNvsDutyKey[] = "duty";
+// Control loop cadence, and how fast automatic duty may move. Up fast so a hot
+// NAS is answered within seconds; down slowly so the fans coast instead of
+// hunting on every short CPU burst (100% -> 20% takes ~2.5 min).
+constexpr TickType_t kControlPeriod = pdMS_TO_TICKS(100);
+constexpr int kControlPublishEvery = 10;   // publish UI/telemetry once per second
+constexpr float kSlewUpPerS = 5.0f;
+constexpr float kSlewDownPerS = 0.5f;
 
 // How often the rack telemetry line is streamed to the HUD over USB.
 constexpr uint32_t kTelemetryPeriodMs = 1000;
@@ -58,12 +68,21 @@ tmp117_handle_t s_tmp117 = nullptr;
 fan_tach_handle_t s_fan_tach = nullptr;
 encoder_handle_t s_encoder = nullptr;
 
-// Commanded fan duty (%). Set by app_main at boot, then owned by encoder_task.
-float s_duty = kFanDutyDefault;
+// Latest rack reading, written by temp_task, read by control_task.
+std::atomic<float> s_rack_c{0.0f};
+std::atomic<bool> s_rack_ok{false};
+
+// Knob input, posted by encoder_task and consumed by control_task, so the
+// control loop is the only owner of the fan duty.
+struct KnobEvent {
+    int delta;      // detents turned (signed); 0 for a press
+    bool press;
+};
+QueueHandle_t s_knob_q = nullptr;
 
 // Polls the TMP117 and pushes each reading into the UI (under the LVGL lock,
 // since this runs off the LVGL task). A failed read shows the placeholder
-// rather than a stale value.
+// rather than a stale value, and makes the control loop fail safe.
 void temp_task(void *) {
     while (true) {
         float celsius = 0.0f;
@@ -74,6 +93,8 @@ void temp_task(void *) {
         } else {
             ESP_LOGW(kTag, "TMP117 read failed: %s", esp_err_to_name(err));
         }
+        s_rack_c.store(celsius);
+        s_rack_ok.store(ok);
 
         if (lvgl_port_lock(0)) {
             ui_rack_set_temp(celsius, ok);
@@ -141,105 +162,165 @@ void tach_task(void *) {
     }
 }
 
-// Returns the duty saved in NVS, or `fallback` if nothing is stored yet (first
-// boot) or NVS can't be read.
-float load_saved_duty(float fallback) {
-    nvs_handle_t h;
-    if (nvs_open(kNvsNamespace, NVS_READONLY, &h) != ESP_OK) {
-        return fallback;  // namespace absent until the first save
-    }
-    uint8_t v = 0;
-    esp_err_t err = nvs_get_u8(h, kNvsDutyKey, &v);
-    nvs_close(h);
-    if (err != ESP_OK) {
-        return fallback;
-    }
-    return static_cast<float>(v > 100 ? 100 : v);
-}
-
-// Writes the duty to NVS (rounded to a whole percent). Best-effort: a failure is
-// logged but never disrupts fan control.
-void save_duty(float duty) {
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(kNvsNamespace, NVS_READWRITE, &h);
-    if (err != ESP_OK) {
-        ESP_LOGW(kTag, "NVS open for duty save failed: %s", esp_err_to_name(err));
-        return;
-    }
-    err = nvs_set_u8(h, kNvsDutyKey, static_cast<uint8_t>(duty + 0.5f));
-    if (err == ESP_OK) {
-        err = nvs_commit(h);
-    }
-    nvs_close(h);
-    if (err != ESP_OK) {
-        ESP_LOGW(kTag, "NVS duty save failed: %s", esp_err_to_name(err));
-    }
-}
-
-// Polls the encoder and turns it into fan duty. Each detent nudges the duty by
-// kFanDutyStep; a button press toggles "quiet" (drop to 0% and back to the
-// previous setting), and turning the knob cancels quiet. Changes apply to the
-// hub immediately and refresh the UI; the latest value is persisted to NVS once
-// the knob falls idle.
+// Polls the encoder and forwards detents and button presses (press edge only)
+// to the control loop.
 void encoder_task(void *) {
-    float duty = s_duty;       // start from the value app_main already applied
-    float pre_quiet = duty;    // duty to restore when leaving quiet mode
-    bool quiet = false;
     bool btn_prev = false;
-    bool dirty = false;        // changed since the last NVS save
-    int64_t last_change_us = 0;
-
     while (true) {
         vTaskDelay(kEncoderPeriod);
 
-        bool changed = false;
-
         int delta = 0;
         if (encoder_read_delta(s_encoder, &delta) == ESP_OK && delta != 0) {
-            duty += static_cast<float>(delta) * kFanDutyStep;
-            if (duty < 0.0f) duty = 0.0f;
-            if (duty > 100.0f) duty = 100.0f;
-            quiet = false;     // any deliberate turn exits quiet mode
-            changed = true;
+            KnobEvent ev{delta, false};
+            xQueueSend(s_knob_q, &ev, 0);
         }
 
         bool btn = false;
         encoder_button_pressed(s_encoder, &btn);
-        if (btn && !btn_prev) {  // act on the press edge, not the whole hold
-            if (!quiet) {
-                pre_quiet = duty;
-                duty = 0.0f;
-                quiet = true;
-            } else {
-                duty = pre_quiet;
-                quiet = false;
-            }
-            changed = true;
+        if (btn && !btn_prev) {
+            KnobEvent ev{0, true};
+            xQueueSend(s_knob_q, &ev, 0);
         }
         btn_prev = btn;
+    }
+}
 
-        if (changed) {
+enum class Mode { Auto, Manual, Quiet };
+
+const char *mode_name(Mode m) {
+    switch (m) {
+    case Mode::Auto:   return "auto";
+    case Mode::Manual: return "manual";
+    case Mode::Quiet:  return "quiet";
+    }
+    return "?";
+}
+
+const char *src_label(fan_src_t src) {
+    switch (src) {
+    case FAN_SRC_RACK:     return "AUTO - RACK";
+    case FAN_SRC_NAS_CPU:  return "AUTO - NAS CPU";
+    case FAN_SRC_NAS_NVME: return "AUTO - NAS NVMe";
+    case FAN_SRC_FAILSAFE: return "AUTO - FAILSAFE";
+    }
+    return "AUTO";
+}
+
+float clamp_duty(float d) {
+    return d < 0.0f ? 0.0f : (d > 100.0f ? 100.0f : d);
+}
+
+// Owns the fan duty. Each tick: apply knob events, evaluate the automatic
+// target from the rack and NAS inputs, expire or cancel any manual override,
+// and drive the PWM. Publishes to the UI and telemetry once per second.
+void control_task(void *) {
+    fan_slew_t slew;
+    fan_slew_init(&slew, FAN_FAILSAFE_DUTY, kSlewUpPerS, kSlewDownPerS);
+
+    Mode mode = Mode::Auto;
+    float override_duty = 0.0f;
+    int64_t override_until = 0;
+    float applied = FAN_FAILSAFE_DUTY;  // what app_main set at boot
+    fan_src_t last_src = FAN_SRC_FAILSAFE;
+    int tick = 0;
+    const float dt_s = static_cast<float>(pdTICKS_TO_MS(kControlPeriod)) / 1000.0f;
+
+    while (true) {
+        vTaskDelay(kControlPeriod);
+        const int64_t now = esp_timer_get_time();
+
+        // Knob events.
+        KnobEvent ev;
+        while (xQueueReceive(s_knob_q, &ev, 0) == pdTRUE) {
+            if (ev.press) {
+                if (mode == Mode::Auto) {
+                    mode = Mode::Quiet;
+                    override_duty = 0.0f;
+                    override_until = now + kOverrideUs;
+                } else {
+                    mode = Mode::Auto;
+                }
+            } else {
+                if (mode == Mode::Auto) {
+                    override_duty = applied;  // turn from where the fans are now
+                }
+                mode = Mode::Manual;
+                override_duty = clamp_duty(override_duty + ev.delta * kFanDutyStep);
+                override_until = now + kOverrideUs;
+            }
+            ESP_LOGI(kTag, "knob -> %s%s", mode_name(mode),
+                     mode == Mode::Auto ? "" : " (30 min)");
+        }
+
+        // Inputs and automatic target.
+        fan_inputs_t in = {};
+        in.rack_ok = s_rack_ok.load();
+        in.rack_c = s_rack_c.load();
+        in.nas_seen = nas_input_get(&in.nas_cpu_c, &in.nas_nvme_c, &in.nas_age_s);
+        fan_src_t src = FAN_SRC_RACK;
+        const float target = fan_auto_target(&in, &src);
+
+        // Overrides end on timeout, or early if the NAS is near its limits.
+        if (mode != Mode::Auto) {
+            if (now >= override_until) {
+                ESP_LOGI(kTag, "override expired -> auto");
+                mode = Mode::Auto;
+            } else if (fan_nas_critical(&in)) {
+                ESP_LOGW(kTag, "NAS critical (CPU %.1f C, NVMe %.1f C) -> auto",
+                         in.nas_cpu_c, in.nas_nvme_c);
+                mode = Mode::Auto;
+            }
+        }
+
+        float duty;
+        if (mode == Mode::Auto) {
+            duty = fan_slew_step(&slew, target, dt_s);
+        } else {
+            duty = override_duty;
+            fan_slew_reset(&slew, duty);  // back in auto, ramp from here
+        }
+
+        if (std::fabs(duty - applied) >= 0.25f) {
             esp_err_t err = fan_pwm_set_percent(duty);
             if (err != ESP_OK) {
                 ESP_LOGW(kTag, "fan PWM set failed: %s", esp_err_to_name(err));
+            } else {
+                applied = duty;
             }
-            ESP_LOGI(kTag, "fan duty -> %.0f%%%s", duty, quiet ? " (quiet)" : "");
-
-            if (lvgl_port_lock(0)) {
-                ui_rack_set_duty(duty);
-                lvgl_port_unlock();
-            }
-            telemetry_set_duty(duty, quiet);
-
-            s_duty = duty;
-            dirty = true;
-            last_change_us = esp_timer_get_time();
         }
 
-        if (dirty && esp_timer_get_time() - last_change_us >= kDutySaveIdleUs) {
-            save_duty(duty);
-            dirty = false;
-            ESP_LOGI(kTag, "fan duty %.0f%% persisted", duty);
+        if (src != last_src) {
+            ESP_LOGI(kTag, "auto source %s -> %s (target %.0f%%)",
+                     fan_src_name(last_src), fan_src_name(src), target);
+            last_src = src;
+        }
+
+        if (++tick % kControlPublishEvery != 0) {
+            continue;
+        }
+
+        const bool nas_fresh = fan_nas_fresh(&in);
+        const uint32_t left_s = (mode == Mode::Auto)
+            ? 0 : static_cast<uint32_t>((override_until - now) / 1000000);
+
+        telemetry_set_duty(applied, mode == Mode::Quiet);
+        telemetry_set_control(mode_name(mode), fan_src_name(src), target, left_s);
+        telemetry_set_nas(nas_fresh, in.nas_cpu_c, in.nas_nvme_c,
+                          in.nas_seen ? in.nas_age_s : -1.0f);
+
+        char mode_text[24];
+        if (mode == Mode::Auto) {
+            snprintf(mode_text, sizeof(mode_text), "%s", src_label(src));
+        } else {
+            snprintf(mode_text, sizeof(mode_text), "%s %lum",
+                     mode == Mode::Quiet ? "QUIET" : "MANUAL",
+                     static_cast<unsigned long>((left_s + 59) / 60));
+        }
+        if (lvgl_port_lock(0)) {
+            ui_rack_set_duty(applied);
+            ui_rack_set_mode(mode_text, mode != Mode::Auto);
+            ui_rack_set_nas(in.nas_cpu_c, in.nas_nvme_c, nas_fresh);
+            lvgl_port_unlock();
         }
     }
 }
@@ -262,7 +343,7 @@ void log_board_info() {
 }  // namespace
 
 extern "C" void app_main(void) {
-    // NVS is required by Wi-Fi/BT and is a good place to persist fan settings.
+    // NVS backs the Wi-Fi driver's calibration and credentials cache.
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
@@ -273,12 +354,28 @@ extern "C" void app_main(void) {
 
     log_board_info();
 
+    // Fans first: drive the PWM line to the failsafe duty before anything
+    // slower (display, Wi-Fi) can stall boot, so the rack is never uncontrolled.
+    // Driving the line to a defined level also stops the fans wandering as they
+    // do when it floats.
+    bool pwm_ok = false;
+    esp_err_t perr = fan_pwm_init(FAN_PWM, FAN_PWM_FREQ_HZ_DEFAULT);
+    if (perr == ESP_OK) {
+        pwm_ok = true;
+        ESP_ERROR_CHECK(fan_pwm_set_percent(FAN_FAILSAFE_DUTY));
+        ESP_LOGI(kTag, "fan PWM set to %.0f%% until the first readings arrive",
+                 FAN_FAILSAFE_DUTY);
+        telemetry_set_duty(FAN_FAILSAFE_DUTY, false);
+    } else {
+        ESP_LOGE(kTag, "fan PWM init failed: %s — fans uncontrolled", esp_err_to_name(perr));
+    }
+
     // Bring up the SH8601 AMOLED, then attach LVGL.
     ESP_ERROR_CHECK(display_init());
     ESP_ERROR_CHECK(lvgl_port_init(display_panel(), display_io()));
 
     // Shared I2C bus + the rack temperature sensor. A missing/failed sensor is
-    // not fatal — the UI just shows its placeholder until one appears.
+    // not fatal — the UI shows its placeholder and the control loop fails safe.
     ESP_ERROR_CHECK(i2c_bus_init());
     esp_err_t terr = tmp117_init(i2c_bus_handle(), TMP117_I2C_ADDR_DEFAULT, &s_tmp117);
     if (terr != ESP_OK) {
@@ -286,9 +383,10 @@ extern "C" void app_main(void) {
                  esp_err_to_name(terr));
     }
 
-    // Build the rack temperature screen (LVGL calls need the lock held).
+    // Build the dashboard (LVGL calls need the lock held).
     if (lvgl_port_lock(0)) {
         ui_rack_init();
+        ui_rack_set_duty(FAN_FAILSAFE_DUTY);
         lvgl_port_unlock();
     }
 
@@ -311,29 +409,11 @@ extern "C" void app_main(void) {
         ESP_LOGE(kTag, "fan tach init failed: %s — no RPM readings", esp_err_to_name(ferr));
     }
 
-    // Fan PWM (ganged — one duty drives the whole hub). Driving the line to a
-    // defined level also stops the fans wandering as they do when it floats.
-    // Restore the last knob setting from NVS so the rack comes back as it was.
-    bool pwm_ok = false;
-    esp_err_t perr = fan_pwm_init(FAN_PWM, FAN_PWM_FREQ_HZ_DEFAULT);
-    if (perr == ESP_OK) {
-        pwm_ok = true;
-        s_duty = load_saved_duty(kFanDutyDefault);
-        ESP_ERROR_CHECK(fan_pwm_set_percent(s_duty));
-        ESP_LOGI(kTag, "fan PWM set to %.0f%%", s_duty);
-        telemetry_set_duty(s_duty, false);
-    } else {
-        ESP_LOGE(kTag, "fan PWM init failed: %s — fans uncontrolled", esp_err_to_name(perr));
-    }
-
-    if (lvgl_port_lock(0)) {
-        ui_rack_set_duty(s_duty);
-        lvgl_port_unlock();
-    }
-
-    // Rotary encoder drives the fan duty: PCNT quadrature on KNOB_DATA_A/B, push
-    // switch on KNOB_KEY. No point running it without working PWM to drive.
+    // Control loop + knob. No point running either without working PWM.
     if (pwm_ok) {
+        s_knob_q = xQueueCreate(16, sizeof(KnobEvent));
+        xTaskCreate(control_task, "control", 4096, nullptr, 5, nullptr);
+
         const encoder_config_t enc_cfg = {
             .gpio_a = KNOB_DATA_A,
             .gpio_b = KNOB_DATA_B,
@@ -343,16 +423,23 @@ extern "C" void app_main(void) {
         };
         esp_err_t eerr = encoder_init(&enc_cfg, &s_encoder);
         if (eerr == ESP_OK) {
-            xTaskCreate(encoder_task, "encoder", 4096, nullptr, 5, nullptr);
+            xTaskCreate(encoder_task, "encoder", 3072, nullptr, 5, nullptr);
         } else {
             ESP_LOGE(kTag, "encoder init failed: %s — knob disabled", esp_err_to_name(eerr));
         }
     }
 
-    // Stream rack telemetry (temp/RPM/duty) to the HUD over the USB console.
-    // Started last and unconditionally: it reports each reading's validity, so a
-    // missing sensor just shows up as temp_ok/rpm_ok=false rather than silence.
+    // Stream rack telemetry to the HUD over the USB console. It reports each
+    // reading's validity, so a missing sensor shows up as temp_ok/rpm_ok=false
+    // rather than silence.
     ESP_ERROR_CHECK(telemetry_init(kTelemetryPeriodMs));
+
+    // Wi-Fi + HTTP API (NAS feed in, /status and /metrics out). Not fatal: the
+    // fans keep following the rack sensor without it.
+    esp_err_t nerr = net_api_start();
+    if (nerr != ESP_OK) {
+        ESP_LOGE(kTag, "network API failed: %s — running rack-only", esp_err_to_name(nerr));
+    }
 
     ESP_LOGI(kTag, "SpaceLab fan controller booted.");
 }

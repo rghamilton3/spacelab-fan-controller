@@ -43,7 +43,15 @@ SLT1 {"seq":12,"up_s":13.480,"temp_c":23.44,"temp_ok":true,"rpm":1180,"rpm_ok":t
 | `rpm` | int | Fan-hub slot-1 RPM (median-filtered). |
 | `rpm_ok` | bool | `false` if no trustworthy RPM reading yet. |
 | `duty` | int | Commanded fan duty, 0–100 %. |
-| `quiet` | bool | `true` while quiet mode (button-toggled 0 %) is active. |
+| `quiet` | bool | `true` while the quiet override (button, 0 %) is active. |
+| `mode` | string | `auto`, `manual` or `quiet` (see [control.md](control.md)). |
+| `src` | string | Input that set the auto target: `rack`, `nas_cpu`, `nas_nvme`, `failsafe`. |
+| `target` | int | Automatic-mode target duty, 0–100 %. |
+| `override_s` | int | Seconds left on a manual/quiet override; 0 in auto. |
+| `nas_ok` | bool | `true` if a fresh (≤ 30 s) NAS sample is in use. |
+| `nas_cpu_c` | float | Last NAS CPU package temperature, °C. |
+| `nas_nvme_c` | float | Last hottest NAS NVMe composite, °C. |
+| `nas_age_s` | float | Seconds since the last NAS sample; `-1` if none since boot. |
 
 Fields are **additive** — a receiver should ignore unknown keys. A breaking
 change bumps the tag (`SLT2`).

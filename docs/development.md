@@ -19,6 +19,12 @@ idf.py build
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
+Wi-Fi credentials and the NAS API token go in the gitignored
+`sdkconfig.secrets` (copy `sdkconfig.secrets.example`); see
+[control.md](control.md#network-setup). Without it the build runs rack-only.
+
+Host unit tests for the pure-C control logic: `make -C test/host`.
+
 `Ctrl-]` exits the monitor. On first build the component manager downloads the
 managed dependencies (LVGL, `esp_lcd_sh8601`) into `managed_components/`.
 

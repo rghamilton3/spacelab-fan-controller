@@ -1,0 +1,5 @@
+## mDNS so the NAS can reach the controller as <hostname>.local without a
+## DHCP reservation.
+dependencies:
+  espressif/mdns:
+    version: ">=1.8.0"

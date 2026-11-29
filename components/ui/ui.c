@@ -33,6 +33,13 @@
 static lv_obj_t *s_temp_value;
 static lv_obj_t *s_duty_value;
 static lv_obj_t *s_rpm_value;
+static lv_obj_t *s_mode_value;
+static lv_obj_t *s_nas_value;
+
+// Mode line: dim in auto (the normal state), amber while a manual override is
+// holding the fans away from the curve.
+#define COLOR_MODE_AUTO   COLOR_DIM
+#define COLOR_MODE_MANUAL COLOR_WARM
 
 static lv_color_t temp_color(float c)
 {
@@ -77,6 +84,16 @@ void ui_rack_init(void)
     lv_obj_set_style_text_font(s_rpm_value, &lv_font_montserrat_24, LV_PART_MAIN);
     lv_obj_align(s_rpm_value, LV_ALIGN_CENTER, 0, 78);
 
+    s_mode_value = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_mode_value, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_align(s_mode_value, LV_ALIGN_CENTER, 0, 42);
+
+    s_nas_value = lv_label_create(scr);
+    lv_obj_set_style_text_font(s_nas_value, &lv_font_montserrat_16, LV_PART_MAIN);
+    lv_obj_align(s_nas_value, LV_ALIGN_CENTER, 0, 122);
+
+    ui_rack_set_mode("AUTO", false);
+    ui_rack_set_nas(0.0f, 0.0f, false);
     ui_rack_set_temp(0.0f, false);  // start the readouts on their placeholders
     ui_rack_set_duty(0.0f);
     ui_rack_set_rpm(0.0f, false);
@@ -136,4 +153,31 @@ void ui_rack_set_rpm(float rpm, bool valid)
     // real (not missing) measurement.
     lv_color_t color = (rpm >= 1.0f) ? lv_color_hex(COLOR_RPM) : lv_color_hex(COLOR_DIM);
     lv_obj_set_style_text_color(s_rpm_value, color, LV_PART_MAIN);
+}
+
+void ui_rack_set_mode(const char *text, bool manual)
+{
+    if (s_mode_value == NULL) {
+        return;
+    }
+    lv_label_set_text(s_mode_value, text ? text : "");
+    lv_obj_set_style_text_color(s_mode_value,
+                                lv_color_hex(manual ? COLOR_MODE_MANUAL : COLOR_MODE_AUTO),
+                                LV_PART_MAIN);
+}
+
+void ui_rack_set_nas(float cpu_c, float nvme_c, bool valid)
+{
+    if (s_nas_value == NULL) {
+        return;
+    }
+    if (!valid) {
+        lv_label_set_text(s_nas_value, "NAS --");
+        lv_obj_set_style_text_color(s_nas_value, lv_color_hex(COLOR_DIM), LV_PART_MAIN);
+        return;
+    }
+    // Whole degrees are plenty here and keep the line short on the round panel.
+    lv_label_set_text_fmt(s_nas_value, "NAS CPU %d" DEG "  NVMe %d" DEG,
+                          (int)(cpu_c + 0.5f), (int)(nvme_c + 0.5f));
+    lv_obj_set_style_text_color(s_nas_value, lv_color_hex(COLOR_DIM), LV_PART_MAIN);
 }
