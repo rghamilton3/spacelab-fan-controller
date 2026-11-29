@@ -146,7 +146,7 @@ static esp_err_t metrics_get(httpd_req_t *req)
 {
     telemetry_snapshot_t t;
     telemetry_snapshot(&t);
-    char mode_label[32];
+    char mode_label[48];
     snprintf(mode_label, sizeof(mode_label), "{mode=\"%s\",src=\"%s\"}", t.mode, t.src);
 
     int off = 0;
