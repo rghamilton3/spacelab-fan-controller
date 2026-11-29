@@ -50,6 +50,7 @@ docs/                    detailed documentation (see below)
 |---|---|
 | **[docs/hardware.md](docs/hardware.md)** | Board specs, full pin map, peripheral status |
 | **[docs/display.md](docs/display.md)** | SH8601 AMOLED bring-up, QSPI gotchas, troubleshooting |
+| **[docs/control.md](docs/control.md)** | Fan curves, fail-safes, knob, NAS feed, HTTP API |
 | **[docs/telemetry.md](docs/telemetry.md)** | USB telemetry line protocol streamed to the HUD |
 | **[docs/development.md](docs/development.md)** | Build/flash, project layout, ESP-IDF 6 port notes |
 
@@ -61,8 +62,12 @@ docs/                    detailed documentation (see below)
 - ✅ **TMP117** — rack temperature sensor on the Qwiic I2C bus, shown on the UI.
 - ✅ **Fan PWM** — 25 kHz LEDC output to the ARCTIC hub (ganged, GPIO43).
 - ✅ **Fan tach** — slot-1 RPM via PCNT (GPIO44), shown on the UI.
-- ✅ **Encoder** — knob sets fan speed (5%/detent); push toggles quiet (0%) /
-  restore. The last speed is persisted to NVS across reboots.
+- ✅ **Automatic control** — fans follow the max of rack, NAS CPU and NAS NVMe
+  curves, with fail-safes. See [docs/control.md](docs/control.md).
+- ✅ **Encoder** — 30-minute manual override (5%/detent); push for quiet, push
+  again to return to auto.
+- 🧪 **Wi-Fi + HTTP API** — `POST /nas` feed from the NAS, `GET /status` and
+  `/metrics` (Prometheus). Written, not yet built or flashed.
 - ✅ **Telemetry** — temp/RPM/duty streamed to the HUD as framed lines over the
   USB console. See [docs/telemetry.md](docs/telemetry.md).
 - ⬜ **Touch, buzzer** — not yet implemented.

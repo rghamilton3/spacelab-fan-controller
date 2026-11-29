@@ -25,6 +25,14 @@ void ui_rack_set_duty(float percent);
 // the stalled colour. Call with the LVGL lock held.
 void ui_rack_set_rpm(float rpm, bool valid);
 
+// Updates the control-mode line under the fan speed, e.g. "AUTO · NAS CPU" or
+// "MANUAL 29m". Call with the LVGL lock held.
+void ui_rack_set_mode(const char *text, bool manual);
+
+// Updates the NAS line at the bottom. `valid == false` shows "NAS --" (no
+// fresh feed). Call with the LVGL lock held.
+void ui_rack_set_nas(float cpu_c, float nvme_c, bool valid);
+
 #ifdef __cplusplus
 }
 #endif

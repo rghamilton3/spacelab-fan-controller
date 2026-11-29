@@ -15,7 +15,9 @@ extern "C" {
 // USB-OTG, so a dedicated CDC port is not an option — instead each reading is
 // emitted as a single framed line that the host filters out of the log stream:
 //
-//   SLT1 {"seq":12,"up_s":13.480,"temp_c":23.44,"temp_ok":true,"rpm":1180,"rpm_ok":true,"duty":50,"quiet":false}*A3
+//   SLT1 {"seq":12,"up_s":13.480,"temp_c":23.44,"temp_ok":true,"rpm":1180,"rpm_ok":true,"duty":50,"quiet":false,...}*A3
+//
+// (Full field list in docs/telemetry.md.)
 //
 // Framing rules (so the host can reject lines mangled by interleaved log output):
 //   - Lines begin with the literal prefix "SLT1 " (protocol version 1).
@@ -43,6 +45,38 @@ esp_err_t telemetry_init(uint32_t period_ms);
 void telemetry_set_temp(float celsius, bool ok);
 void telemetry_set_rpm(float rpm, bool ok);
 void telemetry_set_duty(float duty_pct, bool quiet);
+
+// Control-loop state: "auto", "manual" or "quiet"; the input that set the auto
+// target (fan_src_name()); the auto target itself; and seconds left on a manual
+// override (0 in auto).
+void telemetry_set_control(const char *mode, const char *src, float target_pct,
+                           uint32_t override_left_s);
+
+// NAS temperatures as last pushed (see components/net_api). `ok` false = no
+// fresh sample; `age_s` < 0 = never received since boot.
+void telemetry_set_nas(bool ok, float cpu_c, float nvme_c, float age_s);
+
+// A consistent copy of every channel, for the HTTP /status and /metrics views.
+typedef struct {
+    uint32_t seq;
+    double   up_s;
+    float    temp_c;
+    bool     temp_ok;
+    float    rpm;
+    bool     rpm_ok;
+    float    duty;
+    bool     quiet;
+    char     mode[8];
+    char     src[12];
+    float    target;
+    uint32_t override_left_s;
+    bool     nas_ok;
+    float    nas_cpu_c;
+    float    nas_nvme_c;
+    float    nas_age_s;
+} telemetry_snapshot_t;
+
+void telemetry_snapshot(telemetry_snapshot_t *out);
 
 #ifdef __cplusplus
 }

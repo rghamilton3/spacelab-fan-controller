@@ -79,12 +79,11 @@ The sensor pins are local wiring, not part of the LilyGO reference.
 
 The encoder drives fan speed, read by the `encoder` component using the **PCNT**
 peripheral in two-channel quadrature mode (4 counts/detent, 4× decode) on a
-separate PCNT unit from the tach. Each detent changes the commanded duty by 5%;
-pressing the knob toggles "quiet" (drop to 0%, press again to restore the prior
-speed), and turning the knob cancels quiet. The latest speed is saved to NVS
-(namespace `fan`, key `duty`) a few seconds after the knob falls idle, so the
-rack returns to the same speed after a power cycle. See `app_main.cpp`
-`encoder_task` for the control loop. Phases A/B and the switch all use internal
+separate PCNT unit from the tach. The knob is a 30-minute manual override on
+top of automatic control: each detent changes duty by 5%, a press gives quiet
+(0%), and a press while overridden returns to auto. Nothing is saved to NVS;
+every boot starts in auto. See [control.md](control.md) and `app_main.cpp`
+`control_task`. Phases A/B and the switch all use internal
 pull-ups (the encoder's contacts are otherwise open); swap A/B to flip direction.
 
 ### Buzzer

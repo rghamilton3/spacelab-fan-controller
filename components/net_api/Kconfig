@@ -1,0 +1,30 @@
+menu "SpaceLab network API"
+
+    config SPACELAB_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Network to join. Leave empty to run without Wi-Fi: the fans then
+            follow the rack sensor only and there is no HTTP API.
+            Set it in the gitignored sdkconfig.secrets, not sdkconfig.defaults.
+
+    config SPACELAB_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+
+    config SPACELAB_HOSTNAME
+        string "Hostname (DHCP + mDNS)"
+        default "spacelab-fan"
+        help
+            Advertised over mDNS as <hostname>.local, which is how the NAS
+            feed finds the controller.
+
+    config SPACELAB_API_TOKEN
+        string "Shared token for POST /nas"
+        default ""
+        help
+            The NAS must send this in an X-Fan-Token header. Leave empty to
+            refuse all POSTs (GET /status and /metrics stay open).
+            Generate with: openssl rand -hex 16
+
+endmenu

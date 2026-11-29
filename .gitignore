@@ -3,6 +3,7 @@
 sdkconfig
 sdkconfig.old
 sdkconfig.ci
+sdkconfig.secrets
 
 # Managed components pulled by the IDF component manager
 /managed_components/
@@ -14,3 +15,4 @@ dependencies.lock
 .idea/
 *.swp
 .DS_Store
+test/host/test_fan_curve
